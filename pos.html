@@ -13,6 +13,7 @@
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
   <title>KopiKasir POS - Kasir & Pesanan</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
   <style>
     @media print {
       body * { visibility: hidden; }
@@ -46,6 +47,9 @@
         <span id="shift-badge" class="px-3 py-1 rounded-full bg-red-950/80 text-red-200 border border-red-700/60">
           Kasir: Belum Buka Shift
         </span>
+        <button type="button" onclick="openQrScannerModal()" class="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-amber-950 font-semibold">
+          Scan QR
+        </button>
         <a href="index.html" class="px-3.5 py-1.5 rounded-lg bg-amber-900 hover:bg-amber-800 text-amber-100">
           Beranda
         </a>
@@ -67,18 +71,19 @@
       <div class="text-xs sm:text-sm">
         <strong>Pemesanan Terkunci:</strong> Produk hanya bisa dipesan setelah kasir dibuka, penanggung jawab kasir diinput, dan modal awal diisi.
       </div>
-      <!-- Tombol Download APK Android -->
-      <a
-        id="download-apk-btn"
-        href="https://github.com/chris06373/OrderKopi-html/releases/download/v1.0.0/Orderkopi.apk"
-        download="Orderkopi.apk"
-        class="no-print inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-amber-950 text-xs font-bold shadow-sm transition"
-      >
-        <span>Download APK</span>
-      </a>
-      <a href="shift.html" class="px-3.5 py-1.5 rounded-xl bg-amber-900 text-white text-xs font-semibold hover:bg-amber-800">
-        Buka Kasir Sekarang
-      </a>
+      <div class="flex flex-wrap items-center gap-2">
+        <a
+          id="download-apk-btn"
+          href="https://github.com/chris06373/OrderKopi-html/releases/download/v1.0.0/Orderkopi.apk"
+          download="Orderkopi.apk"
+          class="no-print inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-amber-950 text-xs font-bold shadow-sm transition"
+        >
+          <span>Download APK</span>
+        </a>
+        <a href="shift.html" class="px-3.5 py-1.5 rounded-xl bg-amber-900 text-white text-xs font-semibold hover:bg-amber-800">
+          Buka Kasir Sekarang
+        </a>
+      </div>
     </div>
 
     <section class="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -102,7 +107,12 @@
         <div class="bg-white rounded-2xl p-4 shadow-sm border border-stone-200 space-y-4 no-print">
           <div class="flex items-center justify-between">
             <h2 class="font-bold text-base">Pesanan Aktif</h2>
-            <button onclick="clearCart()" class="text-xs text-red-600 hover:underline">Kosongkan</button>
+            <div class="flex items-center gap-3">
+              <button type="button" onclick="openQrScannerModal()" class="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 text-xs font-semibold">
+                Scan QR Meja
+              </button>
+              <button onclick="clearCart()" class="text-xs text-red-600 hover:underline">Kosongkan</button>
+            </div>
           </div>
 
           <div class="grid grid-cols-2 gap-2 bg-stone-100 p-1 rounded-xl">
@@ -188,8 +198,29 @@
     </section>
   </main>
 
+  <!-- MODAL SCAN QR CODE -->
+  <div id="qr-modal" class="fixed inset-0 z-50 hidden bg-black/70 flex items-center justify-center p-4 no-print">
+    <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl border border-stone-200">
+      <div class="flex items-center justify-between">
+        <div>
+          <h3 class="font-bold text-base text-stone-900">Scan QR Code Pemesanan</h3>
+          <p class="text-xs text-stone-500">Arahkan kamera ke QR meja atau QR akses pemesanan</p>
+        </div>
+        <button type="button" onclick="closeQrScannerModal()" class="text-stone-500 hover:text-stone-800 text-sm font-bold px-2 py-1">✕</button>
+      </div>
+      <div id="qr-reader" class="w-full rounded-xl overflow-hidden border border-stone-200 bg-stone-950 min-h-[220px]"></div>
+      <div class="space-y-2 pt-2 border-t border-stone-100">
+        <label class="block text-xs font-medium text-stone-600">Simulasi / Input Teks QR</label>
+        <div class="flex gap-2">
+          <input id="qr-manual-input" type="text" placeholder="Contoh: KOPIKASIR:TABLE:M-04" class="flex-1 px-3 py-2 text-xs rounded-xl border border-stone-300 focus:outline-none focus:border-amber-700" />
+          <button type="button" onclick="submitManualQr()" class="px-3.5 py-2 rounded-xl bg-amber-900 hover:bg-amber-800 text-white text-xs font-semibold">Proses</button>
+        </div>
+      </div>
+      <p id="qr-modal-msg" class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-2.5 hidden"></p>
+    </div>
+  </div>
+
   <script>
-    // Menggunakan state & fungsi POS yang sama dengan index.html
     const STORAGE_KEY = "kopikasir_pos_v4";
     const MENU = [
       { id: 1, name: "Kopi Susu Gula Aren", category: "Susu & Kopi", price: 24000, desc: "Espresso, susu segar, gula aren asli" },
@@ -209,7 +240,8 @@
         shiftCounter: 0,
         shift: { shiftCode: null, isOpen: false, cashier: "", openingCash: 0, openedAt: null, closedAt: null, actualCash: null, note: "", transactions: [] },
         shiftHistory: [],
-        lastInvoice: null
+        lastInvoice: null,
+        lastScannedTable: null
       };
     }
 
@@ -222,9 +254,108 @@
       }
     })();
 
+    let qrScannerInstance = null;
     const formatIDR = (num) => "Rp" + Number(num || 0).toLocaleString("id-ID");
     const saveState = () => localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     const canOrder = () => Boolean(state.shift.isOpen && state.shift.cashier.trim() && Number(state.shift.openingCash) > 0);
+
+    function parseQrPayload(rawText) {
+      const text = String(rawText || "").trim();
+      if (!text) return null;
+      if (text.toUpperCase() === "KOPIKASIR:ORDER") return { valid: true, tableNumber: null };
+      const tableMatch = text.match(/^KOPIKASIR:TABLE:([A-Za-z0-9_-]+)$/i);
+      if (tableMatch) return { valid: true, tableNumber: tableMatch[1].toUpperCase() };
+      try {
+        const url = new URL(text);
+        const tableParam = url.searchParams.get("table");
+        const orderParam = url.searchParams.get("order");
+        if (tableParam || orderParam) {
+          return { valid: true, tableNumber: tableParam ? tableParam.trim().toUpperCase() : null };
+        }
+      } catch {}
+      return null;
+    }
+
+    function applyScannedTable(tableNumber) {
+      if (!tableNumber) return;
+      setOrderType("Dine-In");
+      const tableInput = document.getElementById("table-number");
+      if (tableInput) tableInput.value = tableNumber;
+      state.lastScannedTable = tableNumber;
+      saveState();
+    }
+
+    async function handleScannedQr(rawText) {
+      const parsed = parseQrPayload(rawText);
+      const modalMsg = document.getElementById("qr-modal-msg");
+      const feedback = document.getElementById("pos-feedback");
+
+      if (!parsed || !parsed.valid) {
+        modalMsg.classList.remove("hidden");
+        modalMsg.textContent = "QR Code tidak dikenali. Gunakan format KOPIKASIR:ORDER atau KOPIKASIR:TABLE:M-04.";
+        return;
+      }
+
+      await closeQrScannerModal();
+
+      if (!canOrder()) {
+        feedback.className = "text-xs text-center text-red-600 min-h-[16px]";
+        feedback.textContent = "Kasir belum dibuka atau modal awal belum diisi. Buka shift terlebih dahulu.";
+        return;
+      }
+
+      if (parsed.tableNumber) {
+        applyScannedTable(parsed.tableNumber);
+      }
+
+      feedback.className = "text-xs text-center text-emerald-700 font-medium min-h-[16px]";
+      feedback.textContent = parsed.tableNumber
+        ? `QR terbaca: Meja ${parsed.tableNumber} siap dipesan.`
+        : "QR pemesanan terbaca. Silakan pilih menu kopi.";
+    }
+
+    async function openQrScannerModal() {
+      const modal = document.getElementById("qr-modal");
+      const modalMsg = document.getElementById("qr-modal-msg");
+      modalMsg.classList.add("hidden");
+      modalMsg.textContent = "";
+      modal.classList.remove("hidden");
+
+      if (!window.Html5Qrcode) {
+        modalMsg.classList.remove("hidden");
+        modalMsg.textContent = "Pustaka scanner kamera tidak tersedia. Gunakan input teks manual di bawah.";
+        return;
+      }
+
+      try {
+        qrScannerInstance = new Html5Qrcode("qr-reader");
+        await qrScannerInstance.start(
+          { facingMode: "environment" },
+          { fps: 10, qrbox: { width: 220, height: 220 } },
+          (decodedText) => handleScannedQr(decodedText),
+          () => {}
+        );
+      } catch {
+        modalMsg.classList.remove("hidden");
+        modalMsg.textContent = "Kamera tidak aktif/diizinkan. Anda tetap dapat menguji lewat input manual.";
+      }
+    }
+
+    async function closeQrScannerModal() {
+      const modal = document.getElementById("qr-modal");
+      if (qrScannerInstance) {
+        try {
+          if (qrScannerInstance.isScanning) await qrScannerInstance.stop();
+          await qrScannerInstance.clear();
+        } catch {}
+        qrScannerInstance = null;
+      }
+      if (modal) modal.classList.add("hidden");
+    }
+
+    function submitManualQr() {
+      handleScannedQr(document.getElementById("qr-manual-input")?.value || "");
+    }
 
     function renderLockStatus() {
       const allowed = canOrder();
@@ -428,16 +559,23 @@
     renderLockStatus();
     renderCart();
     if (state.lastInvoice) renderInvoice(state.lastInvoice);
+
+    const urlTable = new URLSearchParams(window.location.search).get("table");
+    if (urlTable && canOrder()) {
+      applyScannedTable(urlTable.toUpperCase());
+    } else if (state.lastScannedTable && canOrder() && !document.getElementById("table-number").value) {
+      document.getElementById("table-number").value = state.lastScannedTable;
+    }
   </script>
 
   <script>
-  if ("serviceWorker" in navigator) {
-    window.addEventListener("load", () => {
-      navigator.serviceWorker.register("./sw.js").catch((err) => {
-        console.warn("Service worker gagal didaftarkan:", err);
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./sw.js").catch((err) => {
+          console.warn("Service worker gagal didaftarkan:", err);
+        });
       });
-    });
-  }
-</script>
+    }
+  </script>
 </body>
 </html>
