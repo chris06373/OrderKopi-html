@@ -13,6 +13,7 @@
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
   <title>KopiKasir POS - Histori Pemesanan</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
 </head>
 <body class="bg-stone-100 text-stone-800 antialiased">
   <header class="bg-amber-950 text-amber-50 sticky top-0 z-20 shadow">
@@ -31,6 +32,9 @@
         <span id="shift-badge" class="px-3 py-1 rounded-full bg-red-950/80 text-red-200 border border-red-700/60">
           Kasir: Belum Buka Shift
         </span>
+        <button type="button" onclick="openQrScannerModal()" class="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-amber-950 font-semibold">
+          Scan QR
+        </button>
         <a href="index.html" class="px-3.5 py-1.5 rounded-lg bg-amber-900 hover:bg-amber-800 text-amber-100">
           Beranda
         </a>
@@ -55,7 +59,6 @@
           <p class="text-xs text-stone-500">Menampilkan 3 pesanan per halaman • Cari transaksi atau gunakan tombol First & Last</p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
-          <!-- Tombol Download APK Android -->
           <a
             id="download-apk-btn"
             href="https://github.com/chris06373/OrderKopi-html/releases/download/v1.0.0/Orderkopi.apk"
@@ -64,10 +67,9 @@
           >
             <span>Download APK</span>
           </a>
-          <button onclick="highlightBoundary('first')" class="px-3 py-1.5 rounded-xl bg-amber-900 hover:bg-amber-800 text-white text-xs font-semibold">
-            First
+          <button type="button" onclick="openQrScannerModal()" class="px-3 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 text-xs font-semibold">
+            Scan QR Filter
           </button>
-          ...
           <button onclick="highlightBoundary('first')" class="px-3 py-1.5 rounded-xl bg-amber-900 hover:bg-amber-800 text-white text-xs font-semibold">
             First
           </button>
@@ -151,18 +153,41 @@
     </div>
   </main>
 
+  <!-- MODAL SCAN QR CODE -->
+  <div id="qr-modal" class="fixed inset-0 z-50 hidden bg-black/70 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl border border-stone-200">
+      <div class="flex items-center justify-between">
+        <div>
+          <h3 class="font-bold text-base text-stone-900">Scan QR Code Pemesanan</h3>
+          <p class="text-xs text-stone-500">Filter histori berdasarkan meja, kode QR, atau no. invoice</p>
+        </div>
+        <button type="button" onclick="closeQrScannerModal()" class="text-stone-500 hover:text-stone-800 text-sm font-bold px-2 py-1">✕</button>
+      </div>
+      <div id="qr-reader" class="w-full rounded-xl overflow-hidden border border-stone-200 bg-stone-950 min-h-[220px]"></div>
+      <div class="space-y-2 pt-2 border-t border-stone-100">
+        <label class="block text-xs font-medium text-stone-600">Simulasi / Input Teks QR</label>
+        <div class="flex gap-2">
+          <input id="qr-manual-input" type="text" placeholder="Contoh: KOPIKASIR:TABLE:M-04 atau INV-..." class="flex-1 px-3 py-2 text-xs rounded-xl border border-stone-300 focus:outline-none focus:border-amber-700" />
+          <button type="button" onclick="submitManualQr()" class="px-3.5 py-2 rounded-xl bg-amber-900 hover:bg-amber-800 text-white text-xs font-semibold">Proses</button>
+        </div>
+      </div>
+      <p id="qr-modal-msg" class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-2.5 hidden"></p>
+    </div>
+  </div>
+
   <script>
     const STORAGE_KEY = "kopikasir_pos_v4";
     const PAGE_SIZE = 3;
     let highlightedBoundary = null;
     let orderPage = 1;
     let soldPage = 1;
+    let qrScannerInstance = null;
 
     function createInitialState() {
       return {
         category: "Semua", orderType: "Dine-In", paymentMethod: "Tunai", cart: [], shiftCounter: 0,
         shift: { shiftCode: null, isOpen: false, cashier: "", openingCash: 0, openedAt: null, closedAt: null, actualCash: null, note: "", transactions: [] },
-        shiftHistory: [], lastInvoice: null
+        shiftHistory: [], lastInvoice: null, lastScannedTable: null
       };
     }
 
@@ -177,6 +202,86 @@
 
     const formatIDR = (num) => "Rp" + Number(num || 0).toLocaleString("id-ID");
     const saveState = () => localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+
+    function extractHistoryFilterFromQr(rawText) {
+      const text = String(rawText || "").trim();
+      if (!text) return "";
+      if (text.toUpperCase() === "KOPIKASIR:ORDER") return "";
+      const tableMatch = text.match(/^KOPIKASIR:TABLE:([A-Za-z0-9_-]+)$/i);
+      if (tableMatch) return tableMatch[1].toUpperCase();
+      try {
+        const url = new URL(text);
+        const tableParam = url.searchParams.get("table");
+        const invParam = url.searchParams.get("inv");
+        if (tableParam) return tableParam.trim().toUpperCase();
+        if (invParam) return invParam.trim();
+      } catch {}
+      return text;
+    }
+
+    async function handleScannedQr(rawText) {
+      const keyword = extractHistoryFilterFromQr(rawText);
+      const modalMsg = document.getElementById("qr-modal-msg");
+      if (!String(rawText || "").trim()) {
+        modalMsg.classList.remove("hidden");
+        modalMsg.textContent = "Masukkan atau scan kode meja / nomor invoice.";
+        return;
+      }
+
+      await closeQrScannerModal();
+
+      const searchInput = document.getElementById("history-search");
+      if (searchInput) {
+        searchInput.value = keyword;
+        onHistorySearchInput();
+      }
+      document.getElementById("history-boundary-info").textContent = keyword
+        ? `Filter histori dari QR: "${keyword}"`
+        : "QR pemesanan terbaca. Menampilkan seluruh histori shift aktif.";
+    }
+
+    async function openQrScannerModal() {
+      const modal = document.getElementById("qr-modal");
+      const modalMsg = document.getElementById("qr-modal-msg");
+      modalMsg.classList.add("hidden");
+      modalMsg.textContent = "";
+      modal.classList.remove("hidden");
+
+      if (!window.Html5Qrcode) {
+        modalMsg.classList.remove("hidden");
+        modalMsg.textContent = "Pustaka scanner kamera tidak tersedia. Gunakan input teks manual di bawah.";
+        return;
+      }
+
+      try {
+        qrScannerInstance = new Html5Qrcode("qr-reader");
+        await qrScannerInstance.start(
+          { facingMode: "environment" },
+          { fps: 10, qrbox: { width: 220, height: 220 } },
+          (decodedText) => handleScannedQr(decodedText),
+          () => {}
+        );
+      } catch {
+        modalMsg.classList.remove("hidden");
+        modalMsg.textContent = "Kamera tidak aktif/diizinkan. Anda tetap dapat menguji lewat input manual.";
+      }
+    }
+
+    async function closeQrScannerModal() {
+      const modal = document.getElementById("qr-modal");
+      if (qrScannerInstance) {
+        try {
+          if (qrScannerInstance.isScanning) await qrScannerInstance.stop();
+          await qrScannerInstance.clear();
+        } catch {}
+        qrScannerInstance = null;
+      }
+      if (modal) modal.classList.add("hidden");
+    }
+
+    function submitManualQr() {
+      handleScannedQr(document.getElementById("qr-manual-input")?.value || "");
+    }
 
     function renderHeaderBadge() {
       document.getElementById("header-pic").textContent = state.shift.cashier ? `PJ Kasir: ${state.shift.cashier}` : "PJ Kasir: Belum Ditentukan";
@@ -340,13 +445,13 @@
   </script>
 
   <script>
-  if ("serviceWorker" in navigator) {
-    window.addEventListener("load", () => {
-      navigator.serviceWorker.register("./sw.js").catch((err) => {
-        console.warn("Service worker gagal didaftarkan:", err);
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./sw.js").catch((err) => {
+          console.warn("Service worker gagal didaftarkan:", err);
+        });
       });
-    });
-  }
-</script>
+    }
+  </script>
 </body>
 </html>
